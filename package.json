@@ -1,0 +1,25 @@
+{
+  "name": "qr-smart-restaurant",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Hệ thống quản lý nhà hàng thông minh QR - Đặt món tại bàn, đối soát tiền mặt 3 bước & VietQR",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:api": "npm --workspace=@qr-restaurant/api run dev",
+    "dev:web": "npm --workspace=@qr-restaurant/web run dev",
+    "build": "npm --workspace=@qr-restaurant/web run build",
+    "start": "npm --workspace=@qr-restaurant/api run start",
+    "test": "node --test tests/*.test.js",
+    "db:generate": "npx prisma generate --schema=apps/api/prisma/schema.prisma",
+    "db:migrate": "npx prisma migrate deploy --schema=apps/api/prisma/schema.prisma",
+    "db:seed": "node apps/api/prisma/seed.js",
+    "supabase:check": "node scripts/check-supabase.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

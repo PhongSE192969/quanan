@@ -1,0 +1,536 @@
+// ============================================================================
+// PRISMA SCHEMA — QR SMART RESTAURANT (SUPABASE POSTGRESQL)
+// ============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+model Restaurant {
+  id                          String   @id @default(uuid())
+  code                        String   @unique
+  name                        String
+  address                     String
+  phone                       String
+  taxRatePercent              Int      @default(0)
+  serviceChargePercent        Int      @default(0)
+  requireStaffTableActivation Boolean  @default(true)
+  blindCashCountEnabled       Boolean  @default(true)
+  managerDiscrepancyLimitVnd  Int      @default(100000)
+  createdAt                   DateTime @default(now())
+  updatedAt                   DateTime @updatedAt
+
+  bankConfigs    BankAccountConfig[]
+  tables         RestaurantTable[]
+  menuCategories MenuCategory[]
+  menuItems      MenuItem[]
+  shifts         Shift[]
+}
+
+model BankAccountConfig {
+  id                String   @id @default(uuid())
+  restaurantId      String
+  bankBin           String
+  bankShortName     String
+  bankFullName      String
+  accountNumber     String
+  accountHolderName String
+  isActive          Boolean  @default(true)
+  integrityHmac     String
+  updatedByUserId   String
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  restaurant Restaurant @relation(fields: [restaurantId], references: [id])
+
+  @@index([restaurantId, isActive])
+}
+
+model Role {
+  id          String           @id @default(uuid())
+  code        String           @unique
+  nameVi      String
+  description String?
+  users       User[]
+  permissions RolePermission[]
+}
+
+model Permission {
+  id          String           @id @default(uuid())
+  code        String           @unique
+  description String
+  roles       RolePermission[]
+}
+
+model RolePermission {
+  id           String     @id @default(uuid())
+  roleId       String
+  permissionId String
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+}
+
+model User {
+  id           String   @id @default(uuid())
+  username     String   @unique
+  fullName     String
+  passwordHash String
+  pinHash      String?
+  roleCode     String
+  isActive     Boolean  @default(true)
+  isTestRecord Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  role Role @relation(fields: [roleCode], references: [code])
+
+  responsibleShifts Shift[]                 @relation("ShiftResponsibleCashier")
+  cashConfirmations StaffCashConfirmation[]
+  auditLogs         AuditLog[]
+}
+
+model RestaurantTable {
+  id             String   @id @default(uuid())
+  restaurantId   String
+  tableCode      String   @unique
+  tableNameVi    String
+  areaNameVi     String
+  seatCapacity   Int      @default(4)
+  qrSecretToken  String   @unique
+  status         String   @default("IDLE")
+  activeSessionId String?
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  restaurant Restaurant     @relation(fields: [restaurantId], references: [id])
+  sessions   TableSession[]
+
+  @@index([tableCode, status])
+}
+
+model TableSession {
+  id                  String    @id @default(uuid())
+  sessionCode         String    @unique
+  tableId             String
+  tableCode           String
+  status              String    @default("PENDING_ACTIVATION")
+  customerCount       Int       @default(2)
+  customerAccessToken String    @unique
+  activationPin       String?
+  activatedByUserId   String?
+  openedInShiftId     String?
+  closedInShiftId     String?
+  openedAt            DateTime  @default(now())
+  activatedAt         DateTime?
+  closedAt            DateTime?
+  isTestRecord        Boolean   @default(false)
+
+  table  RestaurantTable @relation(fields: [tableId], references: [id])
+  orders Order[]
+  bill   Bill?
+
+  @@index([tableId, status])
+  @@index([openedInShiftId])
+}
+
+model MenuCategory {
+  id           String     @id @default(uuid())
+  restaurantId String
+  code         String     @unique
+  nameVi       String
+  sortOrder    Int        @default(0)
+  isActive     Boolean    @default(true)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  restaurant Restaurant @relation(fields: [restaurantId], references: [id])
+  items      MenuItem[]
+}
+
+model MenuItem {
+  id                 String   @id @default(uuid())
+  restaurantId       String
+  categoryId         String
+  sku                String   @unique
+  nameVi             String
+  descriptionVi      String
+  priceVnd           Int
+  imageUrl           String?
+  availabilityStatus String   @default("AVAILABLE")
+  isVisible          Boolean  @default(true)
+  prepTimeMinutes    Int      @default(10)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  restaurant       Restaurant            @relation(fields: [restaurantId], references: [id])
+  category         MenuCategory          @relation(fields: [categoryId], references: [id])
+  availabilityLogs MenuAvailabilityLog[]
+  orderItems       OrderItem[]
+
+  @@index([categoryId, availabilityStatus])
+}
+
+model MenuAvailabilityLog {
+  id              String   @id @default(uuid())
+  menuItemId      String
+  previousStatus  String
+  newStatus       String
+  changedByUserId String
+  reasonNote      String?
+  changedAt       DateTime @default(now())
+
+  menuItem MenuItem @relation(fields: [menuItemId], references: [id])
+
+  @@index([menuItemId, changedAt])
+}
+
+model Order {
+  id               String    @id @default(uuid())
+  orderCode        String    @unique
+  tableSessionId   String
+  tableCode        String
+  batchNumber      Int       @default(1)
+  idempotencyKey   String
+  status           String    @default("SUBMITTED")
+  noteVi           String?
+  totalAmountVnd   Int       @default(0)
+  submittedAt      DateTime  @default(now())
+  acceptedAt       DateTime?
+  readyAt          DateTime?
+  servedAt         DateTime?
+  cancelledAt      DateTime?
+  cancelledByUserId String?
+  cancelReason     String?
+  isTestRecord     Boolean   @default(false)
+
+  tableSession TableSession @relation(fields: [tableSessionId], references: [id])
+  items        OrderItem[]
+
+  @@unique([tableSessionId, idempotencyKey])
+  @@index([tableSessionId, status])
+  @@index([status, submittedAt])
+}
+
+model OrderItem {
+  id                  String    @id @default(uuid())
+  orderId             String
+  menuItemId          String
+  itemNameViSnapshot  String
+  unitPriceVndSnapshot Int
+  quantity            Int
+  lineTotalVnd        Int
+  specialNoteVi       String?
+  status              String    @default("SUBMITTED")
+  cancelledAt         DateTime?
+  cancelledByUserId   String?
+  cancelReason        String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  order    Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  menuItem MenuItem @relation(fields: [menuItemId], references: [id])
+
+  @@index([orderId, status])
+}
+
+model Bill {
+  id                String    @id @default(uuid())
+  billCode          String    @unique
+  tableSessionId    String    @unique
+  tableCode         String
+  status            String    @default("OPEN_DRAFT")
+  subtotalVnd       Int       @default(0)
+  discountVnd       Int       @default(0)
+  discountReason    String?
+  taxVnd            Int       @default(0)
+  serviceChargeVnd  Int       @default(0)
+  totalAmountVnd    Int       @default(0)
+  paidAmountVnd     Int       @default(0)
+  refundedAmountVnd Int       @default(0)
+  balanceDueVnd     Int       @default(0)
+  openedInShiftId   String?
+  settledInShiftId  String?
+  version           Int       @default(1)
+  lockedAt          DateTime?
+  paidAt            DateTime?
+  isTestRecord      Boolean   @default(false)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  tableSession      TableSession              @relation(fields: [tableSessionId], references: [id])
+  cashDeclarations  CustomerCashDeclaration[]
+  cashConfirmations StaffCashConfirmation[]
+  bankTransfers     BankTransferAttempt[]
+  payments          PaymentTransaction[]
+  adjustments       RefundAndAdjustment[]
+
+  @@index([status, tableCode])
+  @@index([settledInShiftId])
+}
+
+model CustomerCashDeclaration {
+  id                      String    @id @default(uuid())
+  declarationCode         String    @unique
+  billId                  String
+  tableSessionId          String
+  tableCode               String
+  billAmountSnapshotVnd   Int
+  declaredCashTenderedVnd Int
+  expectedChangeVnd       Int
+  customerHandoverConfirmed Boolean @default(false)
+  handoverClaimedAt       DateTime?
+  status                  String    @default("DECLARED")
+  idempotencyKey          String
+  declaredAt              DateTime  @default(now())
+
+  bill          Bill                    @relation(fields: [billId], references: [id])
+  confirmations StaffCashConfirmation[]
+
+  @@unique([billId, idempotencyKey])
+  @@index([billId, status])
+}
+
+model StaffCashConfirmation {
+  id                             String   @id @default(uuid())
+  confirmationCode               String   @unique
+  billId                         String
+  declarationId                  String?
+  shiftId                        String
+  confirmedByUserId              String
+  billAmountDueVnd               Int
+  customerDeclaredCashVnd        Int?
+  actualCashReceivedVnd          Int
+  actualChangeReturnedVnd        Int
+  netCashCollectedVnd            Int
+  hasDeclarationDiscrepancy      Boolean  @default(false)
+  declarationDiscrepancyAmountVnd Int     @default(0)
+  discrepancyReasonCode          String?
+  discrepancyExplanation         String?
+  idempotencyKey                 String   @unique
+  confirmedAt                    DateTime @default(now())
+
+  bill          Bill                     @relation(fields: [billId], references: [id])
+  declaration   CustomerCashDeclaration? @relation(fields: [declarationId], references: [id])
+  shift         Shift                    @relation(fields: [shiftId], references: [id])
+  confirmedBy   User                     @relation(fields: [confirmedByUserId], references: [id])
+
+  @@index([shiftId, hasDeclarationDiscrepancy])
+  @@index([billId])
+}
+
+model BankTransferAttempt {
+  id                       String    @id @default(uuid())
+  transferCode             String    @unique
+  billId                   String
+  tableSessionId           String
+  tableCode                String
+  shiftId                  String?
+  bankBin                  String
+  bankShortName            String    @default("Vietcombank")
+  accountNumber            String
+  accountHolderName        String
+  expectedAmountVnd        Int
+  verifiedAmountVnd        Int       @default(0)
+  discrepancyAmountVnd     Int       @default(0)
+  paymentReference         String    @unique
+  emvQrPayload             String
+  vietQrImageUrl           String
+  status                   String    @default("PENDING_VERIFICATION")
+  verificationMethod       String?
+  externalBankTxnId        String?   @unique
+  verifiedByUserId         String?
+  verificationNote         String?
+  overpaymentResolution    String?
+  customerClaimedAt        DateTime?
+  verifiedAt               DateTime?
+  createdAt                DateTime  @default(now())
+
+  bill Bill @relation(fields: [billId], references: [id])
+
+  @@index([billId, status])
+  @@index([paymentReference])
+}
+
+model PaymentTransaction {
+  id                  String   @id @default(uuid())
+  paymentCode         String   @unique
+  billId              String
+  shiftId             String
+  paymentMethod       String
+  grossAmountVnd      Int
+  changeReturnedVnd   Int      @default(0)
+  netCollectedVnd     Int
+  cashConfirmationId  String?
+  bankTransferId      String?
+  recordedByUserId    String?
+  status              String   @default("COMPLETED")
+  isTestRecord        Boolean  @default(false)
+  createdAt           DateTime @default(now())
+
+  bill  Bill  @relation(fields: [billId], references: [id])
+  shift Shift @relation(fields: [shiftId], references: [id])
+
+  @@index([shiftId, paymentMethod])
+  @@index([billId])
+}
+
+model Shift {
+  id                            String    @id @default(uuid())
+  shiftCode                     String    @unique
+  restaurantId                  String
+  shiftNameVi                   String
+  operatingDate                 String
+  responsibleCashierId          String
+  openedByUserId                String
+  closedByUserId                String?
+  approvedByUserId              String?
+  openingCashBalanceVnd         Int
+  confirmedNetCashCollectionsVnd Int      @default(0)
+  otherCashInflowsVnd           Int       @default(0)
+  cashRefundsVnd                Int       @default(0)
+  authorizedCashExpensesVnd     Int       @default(0)
+  cashTransfersOutVnd           Int       @default(0)
+  expectedClosingCashVnd        Int       @default(0)
+  actualCountedCashVnd          Int?
+  cashDiscrepancyVnd            Int?
+  status                        String    @default("OPEN")
+  cashierNote                   String?
+  managerApprovalNote           String?
+  openedAt                      DateTime  @default(now())
+  closedAt                      DateTime?
+  lockedAt                      DateTime?
+  isTestRecord                  Boolean   @default(false)
+
+  restaurant         Restaurant              @relation(fields: [restaurantId], references: [id])
+  responsibleCashier User                    @relation("ShiftResponsibleCashier", fields: [responsibleCashierId], references: [id])
+  cashConfirmations  StaffCashConfirmation[]
+  payments           PaymentTransaction[]
+  cashMovements      CashDrawerMovement[]
+  reconciliations    ShiftReconciliation[]
+  ledgerEntries      FinancialLedgerEntry[]
+
+  @@index([status, operatingDate])
+}
+
+model CashDrawerMovement {
+  id                String   @id @default(uuid())
+  movementCode      String   @unique
+  shiftId           String
+  movementType      String
+  amountSignedVnd   Int
+  amountAbsVnd      Int
+  referenceBillId   String?
+  performedByUserId String
+  approvedByUserId  String?
+  reasonVi          String
+  createdAt         DateTime @default(now())
+
+  shift Shift @relation(fields: [shiftId], references: [id])
+
+  @@index([shiftId, movementType])
+}
+
+model ShiftReconciliation {
+  id                            String   @id @default(uuid())
+  reconciliationCode            String   @unique
+  shiftId                       String
+  attemptNumber                 Int      @default(1)
+  openingCashBalanceVnd         Int
+  confirmedNetCashCollectionsVnd Int
+  otherCashInflowsVnd           Int
+  cashRefundsVnd                Int
+  authorizedCashExpensesVnd     Int
+  cashTransfersOutVnd           Int
+  expectedClosingCashVnd        Int
+  actualCountedCashVnd          Int
+  cashDiscrepancyVnd            Int
+  discrepancyType               String
+  denominationBreakdownJson     String?
+  cashierExplanation            String?
+  managerReviewNote             String?
+  countedByUserId               String
+  approvedByUserId              String?
+  status                        String   @default("RECORDED")
+  createdAt                     DateTime @default(now())
+
+  shift Shift @relation(fields: [shiftId], references: [id])
+
+  @@index([shiftId, attemptNumber])
+}
+
+model RefundAndAdjustment {
+  id                 String   @id @default(uuid())
+  adjustmentCode     String   @unique
+  billId             String?
+  shiftId            String
+  adjustmentType     String
+  amountVnd          Int
+  paymentChannel     String
+  reasonVi           String
+  requestedByUserId  String
+  approvedByUserId   String
+  createdAt          DateTime @default(now())
+
+  bill Bill? @relation(fields: [billId], references: [id])
+
+  @@index([shiftId, adjustmentType])
+}
+
+model FinancialLedgerEntry {
+  id              String   @id @default(uuid())
+  entryCode       String   @unique
+  shiftId         String?
+  billId          String?
+  paymentId       String?
+  entryType       String
+  accountBucket   String
+  amountSignedVnd Int
+  descriptionVi   String
+  actorUserId     String?
+  isTestRecord    Boolean  @default(false)
+  occurredAt      DateTime @default(now())
+
+  shift Shift? @relation(fields: [shiftId], references: [id])
+
+  @@index([accountBucket, occurredAt])
+  @@index([shiftId])
+}
+
+model IdempotencyRecord {
+  key            String   @id
+  scope          String
+  responseStatus Int
+  responseJson   String
+  createdAt      DateTime @default(now())
+}
+
+model AuditLog {
+  id                String   @id @default(uuid())
+  actionCode        String
+  entityType        String
+  entityId          String
+  actorUserId       String?
+  actorRole         String?
+  shiftId           String?
+  tableSessionId    String?
+  previousStateJson String?
+  newStateJson      String?
+  reasonVi          String?
+  ipAddress         String?
+  occurredAt        DateTime @default(now())
+
+  actor User? @relation(fields: [actorUserId], references: [id])
+
+  @@index([entityType, entityId])
+  @@index([actionCode, occurredAt])
+  @@index([shiftId])
+}

@@ -20,3 +20,12 @@ coverage/
 *.log
 *.pem
 *.key
+
+node_modules/
+.env
+.env.*
+!.env.example
+dist/
+build/
+.vercel/
+*.log
